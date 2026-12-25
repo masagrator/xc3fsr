@@ -1,0 +1,48 @@
+#version 450
+// xc2fsr debug view of the game's velocity buffer (modes 3 and 4) + probe of raw values at an 8x6 grid (log.txt)
+layout (local_size_x = 8, local_size_y = 8) in;
+// XC2 engine values: its velocity texture (pixel object 3, RGB10A2) stores sqrt(|v|) in rg and the signs in the 2-bit alpha
+#define XC2_VELOCITY_ALPHA_MAX 3.0   // 2-bit alpha: 0..3
+#define XC2_VELOCITY_SIGN_X    1u    // alpha bit 0: x negative
+#define XC2_VELOCITY_SIGN_Y    2u    // alpha bit 1: y negative
+layout (binding = 0) uniform sampler2D r_velocity;
+layout (binding = 1) uniform sampler2D r_depth;
+layout (binding = 0) uniform writeonly image2D rw_debug_output;
+layout (binding = 1, std140) uniform cbMvDebug_t {
+    vec4 fParams;    // x: 0 = raw texel, 1 = decoded motion in render pixels; y: gain; z: 1 = XC2 encoding (sqrt magnitude, alpha signs)
+    vec4 fDecode;    // texel.xy * xy + zw (as FSR's prepare_inputs)
+    vec4 fScale;     // xy: mv scale (UV), zw: render size
+    ivec4 iSize;     // xy: output size
+} cbMvDebug;
+layout (binding = 0, std430) buffer sbProbe_t {
+    vec4 probe[96];  // [i]: velocity texel at grid point i, [48 + i]: depth, x, y, 0
+} sbProbe;
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 size = cbMvDebug.iSize.xy;
+    if (p.x >= size.x || p.y >= size.y) return;
+    vec4 t = texelFetch(r_velocity, p, 0);
+    // probe: grid point (i, j) at ((i + 0.5) * w / 8, (j + 0.5) * h / 6)
+    ivec2 cell = (p * ivec2(8, 6)) / size;
+    ivec2 gp = ((cell * 2 + 1) * size) / ivec2(16, 12);
+    if (p == gp) {
+        int i = cell.y * 8 + cell.x;
+        sbProbe.probe[i] = t;
+        sbProbe.probe[48 + i] = vec4(texelFetch(r_depth, p, 0).x, float(p.x), float(p.y), 0.0);
+    }
+    vec3 c;
+    if (cbMvDebug.fParams.x < 0.5) {
+        c = t.rgb * cbMvDebug.fParams.y;
+    } else {
+        vec2 v = t.xy;
+        if (cbMvDebug.fParams.z > 0.5) {
+            uint signs = uint(t.w * XC2_VELOCITY_ALPHA_MAX + 0.5);   // + 0.5: round to nearest
+            v = v * v;
+            if ((signs & XC2_VELOCITY_SIGN_X) != 0u) v.x = -v.x;
+            if ((signs & XC2_VELOCITY_SIGN_Y) != 0u) v.y = -v.y;
+        }
+        vec2 mv = (v * cbMvDebug.fDecode.xy + cbMvDebug.fDecode.zw) * cbMvDebug.fScale.xy * cbMvDebug.fScale.zw;
+        c = vec3(max(mv.x, 0.0) + max(-mv.y, 0.0), max(-mv.x, 0.0) + max(-mv.y, 0.0), max(mv.y, 0.0)) * cbMvDebug.fParams.y;
+    }
+    imageStore(rw_debug_output, p, vec4(c, 1.0));
+}
