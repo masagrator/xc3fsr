@@ -61,6 +61,7 @@ Known >30 FPS issues that were fixed:
 
 Don't abuse frame generation if your GPU can't handle it, it relies on proper framepacing so when GPU won't handle something on time, all generated frames may be dropped from showing on display. Frame generation relies on predictable motion vectors so too fast moving objects may not get interpolated.
 
+Most of the work was done by Claude.
 # Build steps
 
 It's really a mess and i don't want to spend time on making this easy to read. Only thing you need to know is that you won't be able to compile shaders without attaching ELF of glslc producing NVN 1.14 or older shaders to included shader compiler.
