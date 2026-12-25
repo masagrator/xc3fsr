@@ -1,4 +1,4 @@
-# xc2fsr
+# xc3fsr
 
 Presenting to you exlaunch plugin injecting FSR 3.1 to Xenoblade Chronicles 3 3.0.0, tested on 4GB Nintendo Switch. If it doesn't work on emulator, i don't care.
 
