@@ -1,0 +1,10 @@
+// Reference 51.1
+            {"draw_census", KEY_INT, &cfg.drawCensus}, {"census_frames", KEY_INT, &cfg.censusFrames}, {"mv_debug_gain", KEY_FLOAT, &cfg.mvDebugGain},
+            {"fog_distance", KEY_INT, &cfg.fogDistance}, {"fog_volume", KEY_INT, &cfg.fogVolume}, {"clouds", KEY_INT, &cfg.clouds}, {"effects", KEY_INT, &cfg.effects},
+            {"fg_debug", KEY_INT, &cfg.fgDebug}, {"fg_max_jobs", KEY_INT, &cfg.fgMaxJobs}, {"fg_skip_job", KEY_INT, &cfg.fgSkipJob}, {"fg_p2_test", KEY_INT, &cfg.fgP2Test},
+            {"fg_finish", KEY_INT, &cfg.fgFinish}, {"nvn_debug", KEY_INT, &cfg.nvnDebug}, {"fg_ramp_from", KEY_INT, &cfg.fgRampFrom},
+            {"log", KEY_INT, &cfg.log}, {"log_frames", KEY_INT, &cfg.logFrames}, {"probe", KEY_INT, &cfg.probe}, {"probe_x", KEY_INT, &cfg.probeX},
+            {"probe_y", KEY_INT, &cfg.probeY}, {"bloom_probe", KEY_INT, &cfg.bloomProbe}, {"profile", KEY_INT, &cfg.profile}, {"log_every", KEY_INT, &cfg.logEvery},
+            {"skip_bloom_weight", KEY_FLOAT, &cfg.skipBloomWeight}, {"skip_bloom_gain", KEY_FLOAT, &cfg.skipBloomGain}, {"skip_bloom_fall", KEY_FLOAT, &cfg.skipBloomFall},
+            {"handheld_crop", KEY_INT, &cfg.handheldCrop}, {"skip_tmaa_draw", KEY_INT, &cfg.skipTmaaDraw}, {"fg_hudless_draw", KEY_INT, &cfg.fgHudlessDraw}, {"fg_resolution", KEY_INT, &cfg.fgResolution}, {"fg_pipeline", KEY_INT, &cfg.fgPipeline},
+            {"fg_reserve_memory", KEY_INT, &cfg.fgReserveMemory}, {"fg_cutscene_fps", KEY_INT, &cfg.fgCutsceneFps}, {"cutscene_serial_render", KEY_INT, &cfg.cutsceneSerialRender},
