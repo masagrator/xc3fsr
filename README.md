@@ -15,7 +15,7 @@ Features:
 - Uses triple buffer emulator, for 4x frame generation that is increased to quadruple buffer
 - Debug menu (access it with combo: ZL + D-pad down) where you can set various settings:
   - AA modes (shows up only when Checkerboard is turned off): None, TMAA, TMAA + Sharpening, FSR 3.1
-  - Checkerboard rendering on/off 
+  - Checkerboard rendering on/off (requires game restart to get applied)
   - FSR settings (shows up only when Checkerboard is turned off):
     - Frame generation on/off (requires restart to reserve/free memory), when on:
       - Disable temporarily
