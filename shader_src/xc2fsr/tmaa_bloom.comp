@@ -1,0 +1,101 @@
+#version 450
+// xc2fsr (skip_tmaa_draw): TMAA's second output, the temporally filtered bloom (bloom[parity]), as the game's TMAA shader
+// computes it (shd_post.wishp program "tmaa", variant 2, fragment shader: ported instruction by instruction from its Maxwell
+// code). Runs after FSR, whose output takes the place of TMAA's own resolved color (the color the bloom is extracted from,
+// and the history hdr[parity ^ 1] next frame).
+//   bloom texel (rgb, a), 5-texel cross of the game's bloom input B (gTCurBloom), last output H (gTPrevBloom):
+//     e      = c * gBlm.x * min(1, S) * gBlm.w,  S = gBlm.z * sum(max(0, c * gBlm.x - gBlm.y))   (c: the resolved color)
+//     cur    = (max(e, B.rgb), B.a)
+//     hist   = clamp(H at the reprojected position, min / max of the 4 neighbours and cur)
+//     out    = hist + (cur - hist) * max(t, 0.2 * saturate(max(B.r, B.g, B.b)))
+//   t: TMAA's own blend weight of the new frame (contrast of its tonemapped color to the history, motion, responsive mask;
+//   1 off screen or above the motion threshold).
+layout (local_size_x = 8, local_size_y = 8) in;
+
+layout (binding = 0) uniform sampler2D r_color;          // FSR's output (TMAA's resolved color)
+layout (binding = 1) uniform sampler2D r_cur_hdr;        // gTCurHDRCalc: TMAA's input color
+layout (binding = 2) uniform sampler2D r_prev_hdr;       // gTPrevHDRCalc: hdr[parity ^ 1], last frame's output color
+layout (binding = 3) uniform sampler2D r_cur_bloom;      // gTCurBloom: the game's bloom input (pixel object 6)
+layout (binding = 4) uniform sampler2D r_prev_bloom;     // gTPrevBloom: bloom[parity ^ 1]
+layout (binding = 5) uniform sampler2D r_velocity;       // gTVelocity (pixel object 3)
+layout (binding = 6) uniform sampler2D r_depth;          // gTCurDepth
+layout (binding = 7) uniform sampler2D r_resp_mask;      // gTResponsiveMask
+layout (binding = 0) uniform writeonly image2D rw_bloom_out;   // bloom[parity]
+layout (binding = 1, std140) uniform cbTmaaBloom_t {
+    vec4 fInputSize;    // gInputSize: size, 1 / size
+    vec4 fOutputSize;   // gOutputSize: size, 1 / size
+    vec4 fParam0;       // gParam[0]: y = motion threshold (pixels squared), z = tonemap luma scale
+    vec4 fBlmParm;      // gBlmParm: x scale, y threshold, z weight, w gain
+    vec4 fUvScale;      // xy: 1 / the input texture's size (the TMAA quad's uv of a texel center), zw: color texel per render texel
+    ivec4 iSize;        // xy: render size (texels written)
+} cb;
+
+// the shader's constant bank (c1)
+#define LUMA_R 0.299
+#define LUMA_G 0.587
+#define LUMA_B 0.114
+#define MIN_WEIGHT 9.999999747378752e-06
+
+// TMAA's tonemapped color in its own basis: x = r/4 + g/2 - b/4 (only this component feeds the blend weight)
+float TonemappedA(vec3 c) {
+    const float w = 1.0 / ((c.r * LUMA_R + c.g * LUMA_G + c.b * LUMA_B) * cb.fParam0.z + 1.0);
+    const vec3 t = c * w;
+    return t.r * 0.25 + t.g * 0.5 - t.b * 0.25;
+}
+
+void main() {
+    const ivec2 p = ivec2(gl_WorkGroupID.z * 16u + gl_WorkGroupID.x, gl_WorkGroupID.y) * 8 + ivec2(gl_LocalInvocationID.xy);
+    if (p.x >= cb.iSize.x || p.y >= cb.iSize.y) return;
+    const vec2 uv = (vec2(p) + 0.5) * cb.fUvScale.xy;
+    const vec2 dIn = cb.fInputSize.zw, dOut = cb.fOutputSize.zw;
+
+    // motion: the nearest depth of the texel and 4 texels 2 away diagonally (textureGatherOffsets, as TMAA's tld4)
+    const vec4 g = textureGatherOffsets(r_depth, uv, ivec2[4](ivec2(-2, -2), ivec2(2, -2), ivec2(-2, 2), ivec2(2, 2)));
+    const float dc = textureLod(r_depth, uv, 0.0).r;
+    const float x01 = g.x >= g.y ? 2.0 : -2.0;
+    const float x23 = (g.z >= g.w ? 4.0 : 0.0) - x01;
+    const float m01 = min(g.x, g.y), m23 = min(g.z, g.w);
+    const float lower = m01 >= m23 ? 1.0 : 0.0;
+    const float use = dc >= min(m01, m23) ? 1.0 : 0.0;
+    const float offY = use * (lower * 4.0 - 2.0);
+    const float offX = use * (lower * (x23 - 2.0) + x01);
+    const vec4 vt = textureLod(r_velocity, vec2(offX * dOut.x + uv.x, offY * dOut.y + uv.y), 0.0);
+    const int signs = int(vt.a * 3.01);
+    const float sx = float(signs & 1) - float(1 - (signs & 1));
+    const float sy = float((signs & 2) >> 1) - float(1 - ((signs & 2) >> 1));
+    const float vx = sx * (vt.r * vt.r), vy = sy * (vt.g * vt.g);
+    const vec2 prevUv = vec2(uv.x - vx, uv.y + vy);
+
+    // TMAA's blend weight of the new frame
+    const float aCur = TonemappedA(textureLod(r_cur_hdr, uv, 0.0).rgb);
+    const float aHist = TonemappedA(textureLod(r_prev_hdr, prevUv, 0.0).rgb);
+    const float k = (1.0 / (min(aCur, aHist) + 1.0)) * (abs(aHist - aCur) + 1.0);
+    const float w0 = (1.0 / (k * 2.0 + 1.0)) * 0.1;
+    const float vpx = vx * cb.fOutputSize.x, vpy = -vy * cb.fOutputSize.y;
+    const float v2 = vpy * vpy + vpx * vpx;
+    float t = clamp(w0 * clamp(sqrt(v2) * 2.0, 0.0, 1.0) * 6.0 + w0, 0.0, 1.0);
+    t = max(t, MIN_WEIGHT);
+    t = max(textureLod(r_resp_mask, uv, 0.0).r, t);
+    const bool keep = v2 <= cb.fParam0.y && max(prevUv.x, prevUv.y) <= 1.0;
+    const float inside = min(prevUv.x, prevUv.y) >= 0.0 ? 1.0 : 0.0;
+    t = max(t, 1.0 - (keep ? 1.0 : 0.0) * inside);
+
+    // the bloom extracted from the resolved color
+    const vec3 c = texelFetch(r_color, ivec2(vec2(p) * cb.fUvScale.zw), 0).rgb;
+    const vec3 cs = c * cb.fBlmParm.x;
+    const float S = max(cs.b - cb.fBlmParm.y, 0.0) * cb.fBlmParm.z
+                  + (max(cs.g - cb.fBlmParm.y, 0.0) * cb.fBlmParm.z + max(cs.r - cb.fBlmParm.y, 0.0) * cb.fBlmParm.z);
+    const vec3 e = min(cs, cs * S) * cb.fBlmParm.w;
+
+    const vec4 bc = textureLod(r_cur_bloom, uv, 0.0);
+    const vec4 bu = textureLod(r_cur_bloom, vec2(uv.x, uv.y - dIn.y), 0.0);
+    const vec4 bd = textureLod(r_cur_bloom, vec2(uv.x, uv.y + dIn.y), 0.0);
+    const vec4 bl = textureLod(r_cur_bloom, vec2(uv.x - dIn.x, uv.y), 0.0);
+    const vec4 br = textureLod(r_cur_bloom, vec2(uv.x + dIn.x, uv.y), 0.0);
+    const vec4 cur = vec4(max(e, bc.rgb), bc.a);
+    const vec4 mn = min(min(min(bu, bd), min(bl, br)), cur);
+    const vec4 mx = max(max(max(bu, bd), max(bl, br)), cur);
+    const vec4 hist = max(min(mx, textureLod(r_prev_bloom, prevUv, 0.0)), mn);
+    const float tb = max(t, clamp(max(bc.b, max(bc.g, bc.r)), 0.0, 1.0) * 0.2);
+    imageStore(rw_bloom_out, p, tb * (cur - hist) + hist);
+}
